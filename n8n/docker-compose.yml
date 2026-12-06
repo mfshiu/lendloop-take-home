@@ -1,0 +1,37 @@
+# n8n for LendLoop. From this folder: cp .env.example .env, fill it in, then
+#   docker compose up
+# The first service imports the three workflows (overwriting earlier copies
+# with the same ids); then the editor runs on http://localhost:5678.
+x-n8n: &n8n
+  image: docker.n8n.io/n8nio/n8n:2.50.7
+  env_file: .env
+  environment:
+    # The Code nodes sign and verify requests with node:crypto, and read the
+    # secrets from the environment so they never end up in workflow JSON.
+    NODE_FUNCTION_ALLOW_BUILTIN: crypto
+    N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+    GENERIC_TIMEZONE: UTC
+    # Execution logs hold names and email addresses: keep them a week.
+    EXECUTIONS_DATA_PRUNE: "true"
+    EXECUTIONS_DATA_MAX_AGE: "168"
+  volumes:
+    - n8n_data:/home/node/.n8n
+    - ./workflows:/workflows:ro
+
+services:
+  import:
+    <<: *n8n
+    command: import:workflow --separate --input=/workflows
+    restart: "no"
+
+  n8n:
+    <<: *n8n
+    ports:
+      - "5678:5678"
+    depends_on:
+      import:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  n8n_data:

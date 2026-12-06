@@ -1,0 +1,280 @@
+{
+  "name": "LendLoop: loan notifications",
+  "id": "LendLoopNotify01",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Loan notifications\nConvex posts every loan event here (outbox with retries).\n\n1. Verify the HMAC signature, else **401**\n2. Answer **202** at once, so a slow provider never makes Convex resend\n3. Send the (mock) notification\n4. Report *sent* or *failed* back to Convex, signed\n\nNeeds `LENDLOOP_OUTBOUND_SECRET`, `LENDLOOP_INBOUND_SECRET`, `CONVEX_SITE_URL`.",
+        "width": 520,
+        "height": 220
+      },
+      "id": "1e4d1009-0000-4000-8000-000000000002",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-loan-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "1e4d1009-0000-4000-8000-000000000003",
+      "name": "Loan event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "5b0f6a52-6a8e-4c43-9d0e-6c3c1d1f0a11"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Convex signs every loan event with LENDLOOP_OUTBOUND_SECRET:\n// x-lendloop-signature = \"sha256=\" + hex(HMAC_SHA256(secret, timestamp + \".\" + rawBody))\n// Anything unsigned, tampered with or older than five minutes is refused.\nconst crypto = require('crypto');\nconst MAX_SKEW_SECONDS = 300;\n\nconst item = $input.first();\nconst headers = item.json.headers ?? {};\nconst timestamp = String(headers['x-lendloop-timestamp'] ?? '');\nconst signature = String(headers['x-lendloop-signature'] ?? '');\n\n// The Webhook node keeps the raw body (\"Raw Body\" option). If it is missing,\n// re-serializing is exact too: Convex sends JSON.stringify output.\nlet raw;\nif (item.binary?.data) {\n  raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n} else {\n  raw = JSON.stringify(item.json.body);\n}\n\nfunction problem() {\n  const secret = $env.LENDLOOP_OUTBOUND_SECRET;\n  if (!secret) return 'LENDLOOP_OUTBOUND_SECRET is not set in n8n';\n  if (!/^\\d+$/.test(timestamp)) return 'missing timestamp';\n  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > MAX_SKEW_SECONDS) return 'stale timestamp';\n  const expected = Buffer.from('sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${raw}`).digest('hex'));\n  const given = Buffer.from(signature);\n  if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return 'bad signature';\n  return null;\n}\n\nconst reason = problem();\nif (reason) return [{ json: { valid: false, reason } }];\nreturn [{ json: { valid: true, event: JSON.parse(raw) } }];"
+      },
+      "id": "1e4d1009-0000-4000-8000-000000000004",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8f1d7c1e-2a52-4b7e-9a51-0b8f3a7d1c01",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1e4d1009-0000-4000-8000-000000000005",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "1e4d1009-0000-4000-8000-000000000006",
+      "name": "Accept (202)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: \"Invalid signature: \" + $json.reason }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "1e4d1009-0000-4000-8000-000000000007",
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Mock notification. Replace this node with Gmail, SendGrid, Twilio, Slack...\n// keeping \"On Error: Continue (using error output)\" so failures are reported back.\nconst e = $json.event;\nconst dates = e.startDate === e.endDate ? e.startDate : `${e.startDate} to ${e.endDate}`;\nconst MESSAGES = {\n  'loan.requested': [`New request for your ${e.toolName}`, `a neighbor would like to borrow your ${e.toolName} (${dates}). Approve or decline it under Incoming requests.`],\n  'loan.approved': [`Approved: ${e.toolName}`, `your request for the ${e.toolName} (${dates}) was approved.`],\n  'loan.declined': [`Declined: ${e.toolName}`, `your request for the ${e.toolName} (${dates}) was declined.`],\n  'loan.cancelled': [`Cancelled: ${e.toolName}`, `the request for the ${e.toolName} (${dates}) was cancelled.`],\n  'loan.returned': [`Returned: ${e.toolName}`, `the ${e.toolName} was marked returned. Thanks for bringing it back!`],\n};\nconst message = MESSAGES[e.event];\nif (!message) throw new Error(`Unknown event ${e.event}`);\nif (!e.recipient?.email) throw new Error(`No email address for ${e.recipient?.name ?? 'the recipient'}`);\n\nconst [subject, text] = message;\nconsole.log(`[mock email] to=${e.recipient.email} subject=\"${subject}\"`);\nreturn { json: { to: e.recipient.email, subject, text: `Hi ${e.recipient.name}, ${text}` } };"
+      },
+      "id": "1e4d1009-0000-4000-8000-000000000008",
+      "name": "Send notification (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -100
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto = require('crypto');\n\n// Same scheme as convex/lib/hmac.ts:\n// sha256=hex(HMAC_SHA256(LENDLOOP_INBOUND_SECRET, timestamp + \".\" + body))\nfunction sign(body) {\n  const secret = $env.LENDLOOP_INBOUND_SECRET;\n  if (!secret) throw new Error('LENDLOOP_INBOUND_SECRET is not set in n8n');\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const hex = crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');\n  return { body, timestamp, signature: `sha256=${hex}` };\n}\n\n// One row per event: the key is the Convex outbox id, so a retried run\n// updates the same row instead of adding another.\nconst event = $('Verify signature').first().json.event;\nconst error = $json.error;\nreturn {\n  json: sign(JSON.stringify({\n    key: `notify:${event.eventId}`,\n    loanId: event.loanId,\n    kind: 'request_notification',\n    status: error ? 'failed' : 'sent',\n    detail: error ? String(error.message ?? error).replace(/ \\[line \\d+\\]$/, '').slice(0, 300) : `${event.event} to ${event.recipient.name}`,\n  })),\n};"
+      },
+      "id": "1e4d1009-0000-4000-8000-000000000009",
+      "name": "Sign write-back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/n8n/automation-events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "1e4d1009-0000-4000-8000-000000000010",
+      "name": "Record in LendLoop",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        -100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Loan event": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Accept (202)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept (202)": {
+      "main": [
+        [
+          {
+            "node": "Send notification (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send notification (mock)": {
+      "main": [
+        [
+          {
+            "node": "Sign write-back",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign write-back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign write-back": {
+      "main": [
+        [
+          {
+            "node": "Record in LendLoop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "LendLoopErrors01"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}
