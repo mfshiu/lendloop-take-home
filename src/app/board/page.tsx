@@ -28,10 +28,10 @@ export default function AllTools() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">All tools</h1>
+        <h1 className="whitespace-nowrap text-xl font-semibold">All tools</h1>
         <select
           aria-label="Filter by category"
-          className={`${inputClass} w-auto`}
+          className={`${inputClass} max-w-52`}
           value={category}
           onChange={(e) => setCategory(e.target.value as Category | "")}
         >
