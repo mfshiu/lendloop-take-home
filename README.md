@@ -4,6 +4,12 @@
 
 Built with Next.js 16 (App Router), Clerk, Convex and n8n, all in TypeScript.
 
+**Live demo: <https://lendloop.gigoo.co>.** Sign up with any email address or Google account.
+- To see both sides of a loan, use two accounts: list a tool with one, request it with the other, then approve it with the first under *Incoming requests*.
+- Notifications are mocked. n8n records them instead of sending email, and each loan shows what n8n wrote back, such as "Notification sent".
+- Admin pages need the `admin` role, which only the CLI can grant. Send me the email you signed up with and I'll add it.
+- The demo runs on Convex's cloud, a Clerk development instance and a self-hosted n8n 2.50.7 that exposes only the one webhook.
+
 - **Public page:** the tagline, a read-only list of tool names and categories, and a "Sign in to lend or borrow" button.
 - **Members:** list tools, request one for a date range, approve or decline requests for their own tools, and mark loans returned. The views are *All tools*, *My listings*, *My requests* and *Incoming requests*.
 - **Admins:** remove any listing, see every loan, mark a lender as *Trusted Lender*, and see what the automations failed to do.
